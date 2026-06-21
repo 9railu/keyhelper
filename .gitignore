@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+config.json
+keylog_raw.jsonl
+typo_pairs.csv
