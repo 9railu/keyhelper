@@ -1,6 +1,5 @@
 pynput>=1.7.7
 pyperclip>=1.9.0
-requests>=2.32.0
 pywin32>=306
 pyspellchecker>=0.9.0
 janome>=0.4.2

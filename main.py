@@ -3,6 +3,9 @@
 使い方:
   python main.py
 
+初回セットアップ（LLM を使う場合）:
+  python download_runtime.py
+
 操作:
   1. 補正したいテキストを選択する
   2. Ctrl+Shift+Space を押す
@@ -13,6 +16,7 @@
 import sys
 import time
 import threading
+from pathlib import Path
 import pyperclip
 from pynput import keyboard
 
@@ -20,7 +24,7 @@ import config
 import corrector
 import llm
 import popup
-from keyboards import layout_description, AVAILABLE_LAYOUTS
+from keyboards import layout_description
 
 
 class KeyHelper:
@@ -69,21 +73,19 @@ class KeyHelper:
             layout = self._cfg.get("keyboard_layout", "qwerty")
             layer1_text, changes = corrector.correct_text(original, layout)
 
-            # Layer 2: ollama による文脈補正（利用可能な場合）
+            # Layer 2: llama-server による文脈補正（起動済みの場合）
             final_text = layer1_text
             layer1_hint = layer1_text if changes else None
 
             if self._cfg["use_llm"]:
-                base_url = self._cfg["ollama_url"]
-                model = self._cfg["ollama_model"]
-                if llm.is_available(base_url):
+                port = self._cfg.get("llm_port", llm.DEFAULT_PORT)
+                if llm.is_available(port):
                     result = llm.correct_with_llm(
-                        original, base_url, model, layer1_hint=layer1_hint
+                        original, port=port, layer1_hint=layer1_hint
                     )
                     if result:
                         final_text = result
 
-            # ポップアップ表示（GUIはメインスレッドでも動くが別 threading でOK）
             popup.show(
                 original=original,
                 corrected=final_text,
@@ -94,8 +96,6 @@ class KeyHelper:
             self._processing = False
 
     def _get_selected_text(self) -> str:
-        """選択テキストをクリップボード経由で取得する。"""
-        # 現在のクリップボードを退避
         try:
             saved = pyperclip.paste()
         except Exception:
@@ -104,7 +104,6 @@ class KeyHelper:
         pyperclip.copy("")
         time.sleep(self._cfg["clipboard_wait_ms"] / 1000)
 
-        # Ctrl+C をシミュレート
         ctrl = keyboard.Controller()
         with ctrl.pressed(keyboard.Key.ctrl):
             ctrl.press("c")
@@ -113,15 +112,12 @@ class KeyHelper:
         time.sleep(self._cfg["clipboard_wait_ms"] / 1000)
 
         selected = pyperclip.paste()
-
-        # 取得できなかった場合はクリップボードを元に戻す
         if not selected:
             pyperclip.copy(saved)
 
         return selected
 
     def _apply_correction(self, corrected: str):
-        """補正テキストをクリップボード経由で貼り付ける。"""
         pyperclip.copy(corrected)
         time.sleep(0.05)
         ctrl = keyboard.Controller()
@@ -135,29 +131,40 @@ class KeyHelper:
 
     def run(self):
         cfg = self._cfg
-        hotkey = "+".join(cfg["hotkey_combo"])
         layout = cfg.get("keyboard_layout", "qwerty")
-        print(f"KeyHelper 起動中  ホットキー: Ctrl+Shift+Space ({hotkey})")
+        print("KeyHelper 起動  ホットキー: Ctrl+Shift+Space")
         print(f"  Layer 1 : キーボード配列補正  配列={layout_description(layout)}")
 
         if cfg["use_llm"]:
-            base_url = cfg["ollama_url"]
-            if llm.is_available(base_url):
-                models = llm.list_models(base_url)
-                model = cfg["ollama_model"]
-                status = "✓ 利用可能" if model in models else f"△ モデル未取得 (ollama pull {model})"
-                print(f"  Layer 2 : ollama {model}  {status}")
+            model_path = cfg.get("model_path", "")
+            if model_path:
+                started = llm.start_server(
+                    model_path=model_path,
+                    port=cfg.get("llm_port", llm.DEFAULT_PORT),
+                    n_ctx=cfg.get("llm_n_ctx", 512),
+                    n_threads=cfg.get("llm_n_threads", 4),
+                )
+                if started:
+                    print(f"  Layer 2 : llama-server 起動中（バックグラウンド）")
+                    print(f"    モデル : {Path(model_path).name}")
+                else:
+                    print("  Layer 2 : 無効 — runtime/llama-server.exe またはモデルが見つかりません")
+                    print("            python download_runtime.py でセットアップしてください")
             else:
-                print(f"  Layer 2 : ollama 未起動 → Layer 1 のみで動作")
+                print("  Layer 2 : 無効 — model_path 未設定")
+                print("            python download_runtime.py でモデルをダウンロードしてください")
         else:
-            print(f"  Layer 2 : 無効 (config.json で use_llm: true にすると有効)")
+            print("  Layer 2 : 無効 (config.json: use_llm=true で有効)")
 
         print("\n終了するには Ctrl+C を押してください。\n")
 
-        with keyboard.Listener(
-            on_press=self._on_press, on_release=self._on_release
-        ) as self._listener:
-            self._listener.join()
+        try:
+            with keyboard.Listener(
+                on_press=self._on_press, on_release=self._on_release
+            ) as self._listener:
+                self._listener.join()
+        finally:
+            llm.stop_server()
 
 
 def main():

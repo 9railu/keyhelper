@@ -6,3 +6,5 @@ venv/
 config.json
 keylog_raw.jsonl
 typo_pairs.csv
+runtime/
+models/
